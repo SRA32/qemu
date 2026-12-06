@@ -81,6 +81,29 @@ static void apollo_copy_fdt(ApolloMachineState *ams)
         ams->cpus[i]->env.regs[31] = fdt_base;
 }
 
+static void apollo_fdt_init_cpus(ApolloMachineState *ams)
+{
+    void *fdt = ams->fdt;
+
+    qemu_fdt_add_subnode(fdt, "/cpus");
+    qemu_fdt_setprop_cell(fdt, "/cpus", "#address-cells", 1);
+    qemu_fdt_setprop_cell(fdt, "/cpus", "#size-cells", 1);
+
+    char path[128];
+    const char *compat[2] = { "qemu,tcg", "sra32" };
+
+    for (int i = 0; i < ams->num_cpus; i++) {
+        snprintf(path, sizeof(path), "/cpus/cpu@%d", i);
+
+        qemu_fdt_add_subnode(fdt, path);
+
+        qemu_fdt_setprop_string(fdt, path, "device_type", "cpu");
+        qemu_fdt_setprop_string_array(fdt, path, "compatible", (char**)compat, 2);
+
+        qemu_fdt_setprop_sized_cells(fdt, path, "reg", 1, i);
+    }
+}
+
 static void apollo_init_sic(ApolloMachineState *ams)
 {
     SysBusDevice *sic;
@@ -163,21 +186,6 @@ static void apollo_init_gpex_pcie(ApolloMachineState *ams)
     ams->pci_bus = PCI_HOST_BRIDGE(dev)->bus;
 }
 
-static void apollo_init_ahci(ApolloMachineState *ams)
-{
-    PCIDevice *pdev;
-
-    pdev = pci_create_simple(ams->pci_bus, -1, TYPE_ICH9_AHCI);
-
-    // Connect disks to AHCI.
-    AHCIPCIState *ich9 = ICH9_AHCI(pdev);
-    DriveInfo *drives[6] = { 0 };
-    ide_drive_get(drives, ich9->ahci.ports);
-    ahci_ide_create_devs(&ich9->ahci, drives);
-
-    ams->ahci = pdev;
-}
-
 static void apollo_init_pl110(ApolloMachineState *ams)
 {
     DeviceState *dev = qdev_new("pl110");
@@ -235,7 +243,7 @@ static void apollo_machine_init(MachineState *machine)
         }
 
         ams->cpus[i] = cpu;
-        ams->cpus[i]->env.regs[30] = i;
+        ams->cpus[i]->env.crs[CR_CORE] = i;
         qemu_register_reset(sra32_cpu_reset_cb, cpu);
     }
 
@@ -258,12 +266,13 @@ static void apollo_machine_init(MachineState *machine)
 
     apollo_init_fdt(ams);
 
+    apollo_fdt_init_cpus(ams);
+
     apollo_init_sic(ams);
     apollo_init_lic(ams);
     apollo_init_timers(ams);
 
     apollo_init_gpex_pcie(ams);
-    apollo_init_ahci(ams);
     apollo_init_pl110(ams);
     apollo_init_uart(ams);
 

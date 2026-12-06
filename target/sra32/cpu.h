@@ -36,6 +36,7 @@
 #define CR_SVPC 1
 #define CR_SVFL 2
 #define CR_ESRC 3
+#define CR_CORE 4
 #define CR_PTBL 8
 #define CR_TDEAD0 9
 #define CR_TDEAD1 10

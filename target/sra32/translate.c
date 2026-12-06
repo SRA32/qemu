@@ -39,7 +39,7 @@ static const char *reg_names[REG_COUNT] = {
 
 static const char *cr_names[CR_COUNT] = {
     "INTB", "SVPC", "SVFL", "ESRC",
-    "????", "????", "????", "????",
+    "CORE", "????", "????", "????",
     "PTBL", "TIM0", "TIM1", "????",
     "????", "????", "????", "????"
 };
@@ -115,6 +115,79 @@ static void update_flags(TCGv_i32 z, TCGv_i32 n, TCGv_i32 c, TCGv_i32 v)
         tcg_gen_or_i32(cpu_flags, cpu_flags, v);
 }
 
+static void get_flag(TCGv_i32 dst, uint32_t flag)
+{
+    tcg_gen_andi_i32(dst, cpu_flags, flag);
+    tcg_gen_setcondi_i32(TCG_COND_NE, dst, dst, 0);
+}
+
+static void gen_taken(TCGv_i32 r, uint8_t funct)
+{
+    TCGv_i32 z = tcg_temp_new_i32();
+    TCGv_i32 a = tcg_temp_new_i32();
+    TCGv_i32 b = tcg_temp_new_i32();
+
+    get_flag(z, FLAG_Z);
+
+    if (funct & FUNCT_UCOND) {
+        get_flag(a, FLAG_C);
+
+        switch (funct & FUNCT_COND_MASK) {
+            case FUNCT_COND_EQ:
+                tcg_gen_mov_i32(r, z);
+                break;
+            case FUNCT_COND_NE:
+                tcg_gen_xori_i32(r, z, 1);
+                break;
+            case FUNCT_COND_LT:
+                tcg_gen_xori_i32(r, a, 1);
+                break;
+            case FUNCT_COND_GTE:
+                tcg_gen_mov_i32(r, a);
+                break;
+            case FUNCT_COND_GT:
+                tcg_gen_andc_i32(r, a, z);
+                break;
+            case FUNCT_COND_LTE:
+                tcg_gen_xori_i32(b, a, 1);
+                tcg_gen_or_i32(r, b, z);
+                break;
+            default:
+                tcg_gen_movi_i32(r, 0);
+                break;
+        }
+    } else {
+        get_flag(a, FLAG_N);
+        get_flag(b, FLAG_V);
+        tcg_gen_xor_i32(a, a, b);
+
+        switch (funct & FUNCT_COND_MASK) {
+            case FUNCT_COND_EQ:
+                tcg_gen_mov_i32(r, z);
+                break;
+            case FUNCT_COND_NE:
+                tcg_gen_xori_i32(r, z, 1);
+                break;
+            case FUNCT_COND_LT:
+                tcg_gen_mov_i32(r, a);
+                break;
+            case FUNCT_COND_GTE:
+                tcg_gen_xori_i32(r, a, 1);
+                break;
+            case FUNCT_COND_GT: 
+                tcg_gen_or_i32(r, z, a);
+                tcg_gen_xori_i32(r, r, 1);
+                break;
+            case FUNCT_COND_LTE:
+                tcg_gen_or_i32(r, z, a);
+                break;
+            default:
+                tcg_gen_movi_i32(r, 0);
+                break;
+        }
+    }
+}
+
 static void nop(DisasContext *dc, uint32_t code)
 {
 }
@@ -180,13 +253,12 @@ static void alu(DisasContext *dc, uint32_t code)
         funct = INSTR_GET_FUNCT_I(code);
         rd = INSTR_GET_RD_I(code);
         rt = INSTR_GET_RT_I(code);
-        uint32_t imm = INSTR_GET_IMM(code);
 
         t0 = tcg_temp_new_i32();
         if (funct <= FUNCT_SUBC)
-            tcg_gen_movi_i32(t0, sextract32(imm, 0, 12));
+            tcg_gen_movi_i32(t0, sextract32(code, 0, 12));
         else
-            tcg_gen_movi_i32(t0, imm);
+            tcg_gen_movi_i32(t0, INSTR_GET_IMM(code));
     } else {
         funct = INSTR_GET_FUNCT_R(code);
         rd = INSTR_GET_RD_R(code);
@@ -204,49 +276,53 @@ static void alu(DisasContext *dc, uint32_t code)
 
     TCGv_i32 z = tcg_temp_new_i32(),
         n = tcg_temp_new_i32();
+    
+    TCGv_i32 res = tcg_temp_new_i32();
 
     switch (funct) {
         case FUNCT_MUL:
         case FUNCT_UMUL:
-            tcg_gen_mul_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_mul_i32(res, cpu_regs[rt], t0);
             break;
         case FUNCT_REM:
-            tcg_gen_rem_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_rem_i32(res, cpu_regs[rt], t0);
             break;
         case FUNCT_UREM:
-            tcg_gen_remu_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_remu_i32(res, cpu_regs[rt], t0);
             break;
         case FUNCT_DIV:
-            gen_helper_div(cpu_regs[rd], tcg_env, cpu_regs[rt], t0);
+            gen_helper_div(res, tcg_env, cpu_regs[rt], t0);
             break;
         case FUNCT_UDIV:
-            gen_helper_divu(cpu_regs[rd], tcg_env, cpu_regs[rt], t0);
+            gen_helper_divu(res, tcg_env, cpu_regs[rt], t0);
             break;
         case FUNCT_AND:
-            tcg_gen_and_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_and_i32(res, cpu_regs[rt], t0);
             break;
         case FUNCT_OR:
-            tcg_gen_or_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_or_i32(res, cpu_regs[rt], t0);
 			break;
 		case FUNCT_XOR:
-            tcg_gen_xor_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_xor_i32(res, cpu_regs[rt], t0);
 			break;
 		case FUNCT_SHL:
-            tcg_gen_shl_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_shl_i32(res, cpu_regs[rt], t0);
 			break;
 		case FUNCT_SHR:
-            tcg_gen_shr_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_shr_i32(res, cpu_regs[rt], t0);
 			break;
 		case FUNCT_SAR:
-            tcg_gen_sar_i32(cpu_regs[rd], cpu_regs[rt], t0);
+            tcg_gen_sar_i32(res, cpu_regs[rt], t0);
 			break;
 		case FUNCT_NOT:
-            tcg_gen_not_i32(cpu_regs[rd], t0);
+            tcg_gen_not_i32(res, t0);
 			break;
         case FUNCT_BSWP:
-            tcg_gen_bswap32_i32(cpu_regs[rd], t0);
+            tcg_gen_bswap32_i32(res, t0);
 			break;
     }
+
+    tcg_gen_mov_i32(cpu_regs[rd], res);
 
     tcg_gen_setcondi_i32(TCG_COND_EQ, z, cpu_regs[rd], 0);
     tcg_gen_shri_i32(n, cpu_regs[rd], 31);
@@ -269,8 +345,22 @@ static void sext(DisasContext *dc, uint32_t code)
 
 static void mov(DisasContext *dc, uint32_t code)
 {
-    // TODO: Conditional move
+    uint8_t funct = INSTR_GET_FUNCT_R(code);
+
+    if ((funct & (1 << 4)) == 0) {
+        tcg_gen_mov_i32(cpu_regs[INSTR_GET_RD_R(code)], cpu_regs[INSTR_GET_RS_R(code)]);
+        return;
+    }
+
+    TCGLabel *not_taken = gen_new_label();
+    TCGv_i32 t = tcg_temp_new_i32();
+
+    gen_taken(t, funct);
+    tcg_gen_brcondi_i32(TCG_COND_EQ, t, 0, not_taken);
     tcg_gen_mov_i32(cpu_regs[INSTR_GET_RD_R(code)], cpu_regs[INSTR_GET_RS_R(code)]);
+
+    gen_set_label(not_taken);
+    gen_goto_tb(dc, 1, dc->pc + 4);
 }
 
 static void cmp(DisasContext *dc, uint32_t code)
@@ -456,79 +546,6 @@ static void sui(DisasContext *dc, uint32_t code)
 }
 
 // Jump format
-
-static void get_flag(TCGv_i32 dst, uint32_t flag)
-{
-    tcg_gen_andi_i32(dst, cpu_flags, flag);
-    tcg_gen_setcondi_i32(TCG_COND_NE, dst, dst, 0);          /* 0 or 1 */
-}
-
-static void gen_taken(TCGv_i32 r, uint8_t funct)
-{
-    TCGv_i32 z = tcg_temp_new_i32();
-    TCGv_i32 a = tcg_temp_new_i32();
-    TCGv_i32 b = tcg_temp_new_i32();
-
-    get_flag(z, FLAG_Z);
-
-    if (funct & FUNCT_UCOND) {
-        get_flag(a, FLAG_C);
-
-        switch (funct & FUNCT_COND_MASK) {
-            case FUNCT_COND_EQ:
-                tcg_gen_mov_i32(r, z);
-                break;
-            case FUNCT_COND_NE:
-                tcg_gen_xori_i32(r, z, 1);
-                break;
-            case FUNCT_COND_LT:
-                tcg_gen_xori_i32(r, a, 1);
-                break;
-            case FUNCT_COND_GTE:
-                tcg_gen_mov_i32(r, a);
-                break;
-            case FUNCT_COND_GT:
-                tcg_gen_andc_i32(r, a, z);
-                break;
-            case FUNCT_COND_LTE:
-                tcg_gen_xori_i32(b, a, 1);
-                tcg_gen_or_i32(r, b, z);
-                break;
-            default:
-                tcg_gen_movi_i32(r, 0);
-                break;
-        }
-    } else {
-        get_flag(a, FLAG_N);
-        get_flag(b, FLAG_V);
-        tcg_gen_xor_i32(a, a, b);
-
-        switch (funct & FUNCT_COND_MASK) {
-            case FUNCT_COND_EQ:
-                tcg_gen_mov_i32(r, z);
-                break;
-            case FUNCT_COND_NE:
-                tcg_gen_xori_i32(r, z, 1);
-                break;
-            case FUNCT_COND_LT:
-                tcg_gen_mov_i32(r, a);
-                break;
-            case FUNCT_COND_GTE:
-                tcg_gen_xori_i32(r, a, 1);
-                break;
-            case FUNCT_COND_GT: 
-                tcg_gen_or_i32(r, z, a);
-                tcg_gen_xori_i32(r, r, 1);
-                break;
-            case FUNCT_COND_LTE:
-                tcg_gen_or_i32(r, z, a);
-                break;
-            default:
-                tcg_gen_movi_i32(r, 0);
-                break;
-        }
-    }
-}
 
 static void br(DisasContext *dc, uint32_t code)
 {

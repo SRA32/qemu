@@ -130,7 +130,7 @@ void sra32_cpu_dump_state(CPUState *cs, FILE *f, int flags)
 {
     static const char *cr_names[CR_COUNT] = {
         "INTB", "SVPC", "SVFL", "ESRC",
-        "????", "????", "????", "????",
+        "CORE", "????", "????", "????",
         "PTBL", "TIM0", "TIM1", "????",
         "????", "????", "????", "????"
     };
@@ -145,7 +145,7 @@ void sra32_cpu_dump_state(CPUState *cs, FILE *f, int flags)
     qemu_fprintf(f, "SP=%08x ", env->regs[2]);
     qemu_fprintf(f, "FP=%08x\n", env->regs[3]);
     for (i = 4; i < REG_COUNT; i++)
-        qemu_fprintf(f, "R%02d=%08x%c", i-4, env->regs[i], (i % 4 == 3) ? '\n' : ' ');
+        qemu_fprintf(f, "R%02d=%08x%c", i - 4, env->regs[i], (i % 4 == 3) ? '\n' : ' ');
     for (i = 0; i < CR_COUNT; i++)
         qemu_fprintf(f, "%s=%08x%c", cr_names[i], env->crs[i], (i % 4 == 3) ? '\n' : ' ');
 }
